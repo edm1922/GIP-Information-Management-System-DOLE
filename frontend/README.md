@@ -30,29 +30,42 @@ reference for visual/logic parity until Phase 6 acceptance and cutover.
 
 ## Local development
 
-```bash
-cp .env.example .env.local
-npm install
-npm run dev          # http://localhost:3000
-```
+Since the GIPS Funnel hardening, Laravel's `EnsureProxyToken` middleware
+requires the shared secret (`X-GIPS-Proxy-Token`) on `/api/*` (except
+`/api/v1/health`) and `/sanctum/csrf-cookie`. The old direct mode
+(`NEXT_PUBLIC_API_URL=http://localhost:8000`, browser → Laravel cross-origin)
+therefore gets **403** and is no longer supported. Local development uses the
+same server-side proxy path as production, without Tailscale Funnel:
 
-Run the API on the **same host** as the app so the Sanctum session cookie is
-same-site, and use a PHP binary that has `pdo_mysql` (on this workstation that
-is XAMPP's `C:\xampp\php\php.exe`, not the `php` on `PATH`):
+1. **Backend** (`D:\xampp\htdocs\GIPS`): `.env` must have
+   `GIPS_PROXY_SECRET=<64 hex chars>` (generated on this workstation) and the
+   backend must be up on `127.0.0.1:8000` — either
+   `/c/xampp/php/php.exe artisan serve --host=127.0.0.1 --port=8000` or the
+   normal `start-backend.bat` (which also starts the gate + Funnel).
+2. **Frontend**: copy `.env.example` to `.env.local` and set:
+   ```dotenv
+   API_PROXY_TARGET=http://127.0.0.1:8000
+   GIPS_PROXY_SECRET=<same value as Laravel's .env GIPS_PROXY_SECRET>
+   ```
+   Leave `NEXT_PUBLIC_API_URL` **unset/empty**. Never prefix the secret with
+   `NEXT_PUBLIC_`: `src/proxy.ts` reads it on the server and adds the header to
+   the proxied requests. `API_PROXY_TARGET` is read when the server starts
+   (build-time in production) and the secret at request time — restart
+   `npm run dev` after changing either.
+3. `npm install` (once), then `npm run dev` → http://localhost:3000.
 
-```bash
-/c/xampp/php/php.exe artisan serve --host=localhost --port=8000
-```
+The browser calls `/api/v1/...` and `/sanctum/csrf-cookie` on
+`http://localhost:3000`; Next.js rewrites them to Laravel `127.0.0.1:8000` with
+`X-GIPS-Proxy-Token` added server-side. This is exactly the production
+mechanism, so Sanctum's session/CSRF cookies behave the same (same-origin).
 
-Laravel's `.env` needs the frontend origin allowed with credentials:
+Optional parity with the Funnel path: run
+`node scripts/gips-funnel-gate.mjs` from the repo root and set
+`API_PROXY_TARGET=http://127.0.0.1:8010` in `.env.local`; behaviour is
+identical.
 
-```dotenv
-CORS_ALLOWED_ORIGINS=http://localhost:3000
-CORS_SUPPORTS_CREDENTIALS=true
-SANCTUM_STATEFUL_DOMAINS=localhost:3000,127.0.0.1:3000,localhost:8000,127.0.0.1:8000
-```
-
-`php artisan config:clear` after changing those. Then confirm the wiring:
+Check the direct API/CORS wiring (the script reads the secret from
+`GIPS_PROXY_SECRET` or `../.env` and sends the header itself):
 
 ```bash
 node scripts/check-local-api.mjs http://localhost:8000 http://localhost:3000
@@ -60,20 +73,41 @@ node scripts/check-local-api.mjs http://localhost:8000 http://localhost:3000
 
 It checks CORS (origin + credentials), the `XSRF-TOKEN` cookie, and that
 unauthenticated API calls return JSON `401` rather than a login redirect.
+Laravel's `.env` needs `CORS_ALLOWED_ORIGINS=http://localhost:3000`,
+`CORS_SUPPORTS_CREDENTIALS=true`, and a `SANCTUM_STATEFUL_DOMAINS` that
+includes `localhost:3000`; run `php artisan config:clear` after changing them.
 
 Document previews and downloads are fetched with the session cookie and shown
-from a blob URL, so private files keep working when the API is on another host.
+from a blob URL, so private files keep working with the proxy.
 
-## Production
+## Production (Vercel + Tailscale Funnel)
 
 - Deploy on Vercel with root directory `frontend`.
-- `NEXT_PUBLIC_API_URL=https://api.example.com`
-- Frontend host and API host must share the registrable domain
-  (`app.example.com` / `api.example.com`), with
-  `SESSION_DOMAIN=.example.com`.
+- Vercel environment variables:
+  - `API_PROXY_TARGET=https://agboss.tail96df65.ts.net` — no port. Build-time:
+    changing it requires a redeploy.
+  - `GIPS_PROXY_SECRET=<same value as Laravel's GIPS_PROXY_SECRET>` —
+    server-only, read at request time by `src/proxy.ts`, sent as
+    `X-GIPS-Proxy-Token`. Never `NEXT_PUBLIC_*`.
+  - Leave `NEXT_PUBLIC_API_URL` unset/empty so the browser calls the Vercel
+    origin.
+- Flow: browser → Vercel (`/api/v1/*` and `/sanctum/csrf-cookie` only) →
+  Tailscale Funnel (443) → local gate `127.0.0.1:8010` → Laravel
+  `127.0.0.1:8000`. The Funnel URL returns 404 for every other path and 403
+  without the header. Funnel stays server-to-server: **do not** add the
+  `ts.net` host to `SANCTUM_STATEFUL_DOMAINS` or CORS.
+- Backend host: `start-backend.bat` starts MySQL (if needed), Laravel 8000,
+  the gate 8010 and the 443 Funnel. `start-backend.bat --stop` stops the gate
+  and API and turns the 443 Funnel off; the `:8443` TIMS-BARMM Serve is never
+  touched.
+- Verify: `https://gims-dole12.vercel.app/api/v1/health` → 200 and
+  `https://agboss.tail96df65.ts.net/api/v1/health` → 200;
+  `https://agboss.tail96df65.ts.net/login` → 404.
+- Full ops, rollback and security notes: `../docs/FUNNEL_EXPOSURE.md`.
 
 Only `NEXT_PUBLIC_*` values are exposed to the browser. Never put database,
-Meilisearch, tunnel, or Laravel secrets here.
+Meilisearch, tunnel, or Laravel secrets here; `GIPS_PROXY_SECRET` is
+server-only.
 
 ## Styling parity
 

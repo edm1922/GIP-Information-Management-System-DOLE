@@ -36,5 +36,7 @@
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
+        <!-- Test-only shared secret for the Funnel proxy-token middleware. -->
+        <env name="GIPS_PROXY_SECRET" value="test-gips-proxy-secret"/>
     </php>
 </phpunit>

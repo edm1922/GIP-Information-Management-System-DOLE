@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EnsureAccountIsActive;
+use App\Http\Middleware\EnsureProxyToken;
 use App\Http\Middleware\EnsureUserHasRole;
 use App\Http\Middleware\ForcePasswordChange;
 use Illuminate\Foundation\Application;
@@ -19,6 +20,13 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'role' => EnsureUserHasRole::class,
         ]);
+
+        // Funnel hardening: /api/* (except /api/v1/health) and
+        // /sanctum/csrf-cookie require the shared proxy secret that the Next.js
+        // proxy adds and the local Funnel gate proxy already enforces.
+        // Global so it also covers routes registered outside routes/api.php
+        // (Sanctum's /sanctum/csrf-cookie). See config/gips.php.
+        $middleware->prepend(EnsureProxyToken::class);
 
         // A reverse proxy/tunnel in front of the app sends X-Forwarded-* headers,
         // which must be trusted for HTTPS URL generation and secure cookies.

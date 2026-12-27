@@ -39,7 +39,8 @@
 - **CORS:** `config/cors.php` allows configured frontend origin(s) and supports credentials for `api/*` and `sanctum/csrf-cookie`; production must set explicit origins (no wildcard with credentials).
 - **CSRF:** SPA should call Sanctum default `GET /sanctum/csrf-cookie` before state-changing requests and send the CSRF token per Laravel/Sanctum conventions with credentialed requests.
 - **Stateful detection:** Sanctum only boots the session/cookie/CSRF middleware when the request's `Origin`/`Referer` matches `SANCTUM_STATEFUL_DOMAINS`. Browsers send these automatically for SPA requests; **production must list the actual frontend host** (never `*`), or authenticated calls silently degrade to `401`. Covered by `scripts/verify-api-csrf.ps1`.
-- **Trusted proxies:** loopback trusted by default; extend via `TRUSTED_PROXIES` for Cloudflare Tunnel/reverse proxy correctness.
+- **Trusted proxies:** loopback (`127.0.0.1`, `::1`) is trusted by default and is sufficient for the Tailscale Funnel path (the gate proxy connects from loopback, so `X-Forwarded-Proto: https` is honoured). Extend via `TRUSTED_PROXIES` only for an extra reverse-proxy hop; do not use `*` on a public endpoint. See `docs/FUNNEL_EXPOSURE.md`.
+- **Funnel hardening (production exposure):** public traffic enters only via Tailscale Funnel → `scripts/gips-funnel-gate.mjs` (`127.0.0.1:8010`) → Laravel. The gate allows only `/api/v1/*` and `/sanctum/csrf-cookie` (else 404) and requires `X-GIPS-Proxy-Token` (else 403; `/api/v1/health` exempt); `App\Http\Middleware\EnsureProxyToken` enforces the same header inside Laravel, `GIPS_PROXY_SECRET` holds the shared secret, and the Next.js proxy (`frontend/src/proxy.ts`) adds it server-side. API login additionally has a per-account 5-attempt/60 s throttle. Details and rollback: `docs/FUNNEL_EXPOSURE.md`.
 
 ### 2.3 Client auth flow (frontend contract)
 1. `GET /sanctum/csrf-cookie`

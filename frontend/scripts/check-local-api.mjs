@@ -6,13 +6,45 @@
  *   3. The versioned API answers, and unauthenticated calls get JSON 401
  *      (never a redirect to the Blade login page).
  *
+ * Since the GIPS Funnel hardening, Laravel's EnsureProxyToken middleware
+ * requires X-GIPS-Proxy-Token on /api/* (except /api/v1/health) and
+ * /sanctum/csrf-cookie. This diagnostic therefore sends the shared secret,
+ * read from the GIPS_PROXY_SECRET env var or from ../.env (never printed).
+ * Normal local development goes through the Next.js proxy (see README); this
+ * script remains useful for checking direct API/CORS wiring on a dev machine.
+ *
  * Usage:
  *   node scripts/check-local-api.mjs [apiUrl] [frontendOrigin]
  *   node scripts/check-local-api.mjs http://localhost:8000 http://localhost:3000
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+function readProxySecret() {
+  const fromEnv = (process.env.GIPS_PROXY_SECRET ?? "").trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const envFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.env");
+    const match = readFileSync(envFile, "utf8").match(/^\s*GIPS_PROXY_SECRET\s*=\s*(.*)$/m);
+    return match ? match[1].trim().replace(/^["']|["']$/g, "") : "";
+  } catch {
+    return "";
+  }
+}
+
+const proxySecret = readProxySecret();
+if (!proxySecret) {
+  console.error(
+    "GIPS_PROXY_SECRET is required: set it in the environment or in the Laravel .env " +
+      "(the Funnel hardening rejects /api/* and /sanctum/csrf-cookie without X-GIPS-Proxy-Token).",
+  );
+  process.exit(1);
+}
 
 const apiUrl = (process.argv[2] ?? process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/+$/, "");
 const origin = (process.argv[3] ?? "http://localhost:3000").replace(/\/+$/, "");
+const proxyHeaders = { "X-GIPS-Proxy-Token": proxySecret };
 
 const failures = [];
 
@@ -37,12 +69,12 @@ async function main() {
   warnWhenCrossHost();
 
   const health = await fetch(`${apiUrl}/api/v1/health`, {
-    headers: { Accept: "application/json", Origin: origin },
+    headers: { Accept: "application/json", Origin: origin, ...proxyHeaders },
   });
   report(health.status === 200, "API reachable (/api/v1/health)", `HTTP ${health.status}`);
 
   const csrf = await fetch(`${apiUrl}/sanctum/csrf-cookie`, {
-    headers: { Accept: "application/json", Origin: origin },
+    headers: { Accept: "application/json", Origin: origin, ...proxyHeaders },
   });
   const allowOrigin = csrf.headers.get("access-control-allow-origin");
   const allowCredentials = csrf.headers.get("access-control-allow-credentials");
@@ -57,7 +89,7 @@ async function main() {
   );
 
   const anonymous = await fetch(`${apiUrl}/api/v1/auth/user`, {
-    headers: { Accept: "application/json", Origin: origin },
+    headers: { Accept: "application/json", Origin: origin, ...proxyHeaders },
   });
   const contentType = anonymous.headers.get("content-type") ?? "";
   report(anonymous.status === 401, "Unauthenticated API call returns 401", `HTTP ${anonymous.status}`);
