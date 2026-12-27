@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\DtrDay;
 use App\Models\Intern;
+use App\Support\BusinessTime;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
@@ -22,7 +23,12 @@ class InternWorkCalendar
      */
     public function month(Intern $intern, ?string $month = null): array
     {
-        $anchor = $this->resolveMonth($month) ?? now()->startOfMonth();
+        // The whole grid is anchored in the business timezone (Asia/Manila), so
+        // the default month and the "today" cell flip at 00:00 Manila, not at
+        // 00:00 UTC (08:00 Manila). config/app.php stays UTC.
+        $timezone = BusinessTime::timezone();
+        $today = BusinessTime::today();
+        $anchor = $this->resolveMonth($month) ?? $today->copy()->startOfMonth();
         $monthStart = $anchor->copy()->startOfMonth();
         $monthEnd = $anchor->copy()->endOfMonth();
 
@@ -35,9 +41,15 @@ class InternWorkCalendar
             ->get()
             ->groupBy(fn (DtrDay $day) => $day->work_date->format('Y-m-d'));
 
-        $contractStart = $intern->contract_start_date?->copy()->startOfDay();
-        $contractEnd = $intern->contract_end_date?->copy()->endOfDay();
-        $today = now()->startOfDay();
+        // Contract dates are Y-m-d calendar dates cast at 00:00 UTC (app tz);
+        // re-anchor them to the business timezone so the in_contract comparison
+        // against Manila-midnight grid dates is date-aligned (no 08:00 shift).
+        $contractStart = $intern->contract_start_date
+            ? Carbon::parse($intern->contract_start_date->toDateString(), $timezone)->startOfDay()
+            : null;
+        $contractEnd = $intern->contract_end_date
+            ? Carbon::parse($intern->contract_end_date->toDateString(), $timezone)->endOfDay()
+            : null;
 
         $gridStart = $monthStart->copy()->subDays((int) $monthStart->dayOfWeek);
         $cells = [];
@@ -55,7 +67,7 @@ class InternWorkCalendar
                 'day' => (int) $date->format('j'),
                 'in_month' => $date->month === $monthStart->month,
                 'weekend' => $date->isWeekend(),
-                'today' => $date->isSameDay($today),
+                'today' => $key === $today->toDateString(),
                 'status' => $this->resolveStatus($claimed),
                 'hours' => (float) $claimed->sum('hours'),
                 'in_contract' => $inContract,
@@ -138,7 +150,7 @@ class InternWorkCalendar
         }
 
         try {
-            return Carbon::createFromFormat('Y-m', $month)->startOfMonth();
+            return Carbon::createFromFormat('Y-m', $month, BusinessTime::timezone())->startOfMonth();
         } catch (\Throwable) {
             return null;
         }

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Services\InternHoursService;
+use App\Support\BusinessTime;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -149,7 +150,18 @@ class Intern extends Model
             return null;
         }
 
-        return (int) now()->startOfDay()->diffInDays($this->contract_end_date->copy()->startOfDay(), false);
+        // Date-only difference in the business timezone (Asia/Manila): today's
+        // business date vs the contract's end date. Contract dates are stored as
+        // Y-m-d but Eloquent casts them at 00:00 UTC (app timezone), so re-anchor
+        // the end date to its calendar date in the business timezone before the
+        // diff; this keeps 0 = ends today, 1 = ends tomorrow, -1 = ended yesterday.
+        $today = BusinessTime::today();
+        $endDate = $this->contract_end_date
+            ->copy()
+            ->setTimezone(BusinessTime::timezone())
+            ->startOfDay();
+
+        return (int) $today->diffInDays($endDate, false);
     }
 
     public function isExpiringSoon(int $days = 7): bool
@@ -171,8 +183,15 @@ class Intern extends Model
 
     public function scopeExpiringSoon($query, int $days = 30)
     {
+        // Calendar-date window in the business timezone, inclusive of today and
+        // today + $days, compared as dates so stored time-of-day / timezone
+        // offsets can never push a contract in or out of the window.
+        $today = BusinessTime::today();
+        $lastDay = $today->copy()->addDays($days);
+
         return $query->where('status', 'active')
             ->whereNotNull('contract_end_date')
-            ->whereBetween('contract_end_date', [now()->startOfDay(), now()->addDays($days)->endOfDay()]);
+            ->whereDate('contract_end_date', '>=', $today->toDateString())
+            ->whereDate('contract_end_date', '<=', $lastDay->toDateString());
     }
 }

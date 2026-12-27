@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Company;
 use App\Models\Intern;
 use App\Services\InternWorkCalendar;
+use App\Support\BusinessTime;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -12,13 +13,20 @@ class DashboardController extends Controller
 {
     public function index(Request $request)
     {
-        $year = $request->get('year', date('Y'));
+        // Date-only "today" is the Asia/Manila business date (BusinessTime);
+        // config/app.php stays UTC so stored timestamps are unchanged.
+        $today = BusinessTime::today();
+        $todayStr = $today->toDateString();
+        $year = $request->get('year', $today->format('Y'));
         $month = $request->get('month');
 
         // ── Calendar Logic ──
-        $today = now();
-        $todayStr = $today->toDateString();
         $calDateStr = (string) $request->get('cal_date', $todayStr);
+
+        // The month grid below is pure date-only (Y-m-d) arithmetic: date() and
+        // strtotime() handle those strings at UTC midnight, so month length,
+        // weekdays and grid cells stay calendar-correct; only the "today"
+        // reference and current-month test come from the business clock.
         $calTimestamp = strtotime($calDateStr) ?: strtotime($todayStr);
 
         // Anchor the grid to the first of the viewed month so month navigation
@@ -48,7 +56,6 @@ class DashboardController extends Controller
             ];
         }
 
-        $todayStr = $today->toDateString();
         for ($day = 1; $day <= $daysInMonth; $day++) {
             $currentDateStr = sprintf('%04d-%02d-%02d', $calendarYear, $calendarMonth, $day);
             $calendarData[] = [

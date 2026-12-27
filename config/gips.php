@@ -20,4 +20,19 @@ return [
 
     'proxy_secret' => env('GIPS_PROXY_SECRET'),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Business timezone (date-only "today" logic)
+    |--------------------------------------------------------------------------
+    |
+    | config/app.php stays on UTC so timestamps, audit logs and stored datetimes
+    | are unchanged. Date-only business logic (dashboard date pill, "today" on
+    | the calendars, contract-expiry day counts/windows) uses this timezone via
+    | App\Support\BusinessTime so that the Philippine calendar day flips at
+    | 00:00 Asia/Manila (UTC+8), not at 08:00 Manila (00:00 UTC).
+    |
+    */
+
+    'business_timezone' => 'Asia/Manila',
+
 ];

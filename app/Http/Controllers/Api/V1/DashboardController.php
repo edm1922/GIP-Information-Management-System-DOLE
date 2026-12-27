@@ -8,6 +8,7 @@ use App\Http\Resources\V1\InternResource;
 use App\Models\Company;
 use App\Models\Intern;
 use App\Services\InternWorkCalendar;
+use App\Support\BusinessTime;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -16,12 +17,18 @@ class DashboardController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $year = $request->get('year', date('Y'));
+        // Date-only "today" is the Asia/Manila business date (BusinessTime);
+        // config/app.php stays UTC so stored timestamps are unchanged.
+        $today = BusinessTime::today();
+        $todayStr = $today->toDateString();
+        $year = $request->get('year', $today->format('Y'));
         $month = $request->get('month');
 
-        $today = now();
-        $todayStr = $today->toDateString();
         $calDateStr = (string) $request->get('cal_date', $todayStr);
+
+        // Pure date-only (Y-m-d) grid arithmetic below: date()/strtotime() on
+        // those strings keep month length, weekdays and cells calendar-correct;
+        // only "today" and the current-month test come from the business clock.
         $calTimestamp = strtotime($calDateStr) ?: strtotime($todayStr);
 
         $calendarDate = date('Y-m-01', $calTimestamp);
