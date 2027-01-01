@@ -9,6 +9,7 @@ import { WorkCalendar } from "@/components/intern/WorkCalendar";
 import { ApiError, api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { formatNumber, reviewBadgeClass, reviewStatusLabel, ucfirst } from "@/lib/format";
+import { getDefaultReportingYear, getReportingYears } from "@/lib/reportingYears";
 import type { DashboardResponse, InternDocument } from "@/lib/types";
 
 const brandName = process.env.NEXT_PUBLIC_BRAND_NAME ?? "GIP Information Management System (GIMS)";
@@ -53,7 +54,7 @@ export default function DashboardPage() {
   const { user } = useAuth();
   const [data, setData] = useState<DashboardResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [year, setYear] = useState(new Date().getFullYear());
+  const [year, setYear] = useState<number>(() => getDefaultReportingYear());
   const [calDate, setCalDate] = useState<string | null>(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [workMonth, setWorkMonth] = useState<string | null>(null);
@@ -76,10 +77,9 @@ export default function DashboardPage() {
   }, [load]);
 
   const calendar = data?.calendar;
-  const years = useMemo(() => {
-    const current = new Date().getFullYear();
-    return Array.from({ length: 6 }, (_value, index) => current - index);
-  }, []);
+  // GIPS only exists since 2026: offer the current year back to 2026 (newest
+  // first) instead of a fixed six-year window that listed pre-2026 years.
+  const years = useMemo(() => getReportingYears(), []);
 
   if (error) {
     return (
